@@ -4,12 +4,20 @@ import { DiagnosticFinding, DiagnosticReport, DiagnosticSnapshot } from '../type
 export function formatReportSarif(report: DiagnosticReport, sourceUri?: string): string {
   const levels = { critical: 'error', high: 'error', medium: 'warning', info: 'note' } as const;
   const rules = [...new Map(report.findings.map((finding) => [finding.id, finding])).values()];
-  const logicalLocations = (objects: DiagnosticFinding['affectedObjects']) => {
-    const locations = objects.map((object) => ({
-      name: object.name,
-      fullyQualifiedName: object.schema ? `${object.schema}.${object.name}` : object.name,
-      kind: object.type,
-    }));
+  const logicalLocations = (finding: DiagnosticFinding) => {
+    const locations = finding.affectedObjects.map((object) => {
+      // These checks already include the schema for these object types, but not for policies.
+      const alreadyQualified =
+        (finding.id === 'SPLINTER_SECURITY_AND_API_EXPOSURE' &&
+          ['view', 'matview', 'foreign_table'].includes(object.type)) ||
+        (finding.id === 'RLS_UNWRAPPED_AUTH_FUNC' && object.type === 'table');
+      return {
+        name: object.name,
+        fullyQualifiedName: object.schema && !alreadyQualified
+          ? `${object.schema}.${object.name}` : object.name,
+        kind: object.type,
+      };
+    });
     // Multiple checks can reference the same object; SARIF requires unique locations.
     return [...new Map(locations.map((location) => [JSON.stringify(location), location])).values()];
   };
@@ -35,7 +43,7 @@ export function formatReportSarif(report: DiagnosticReport, sourceUri?: string):
           locations: [{
             ...(sourceUri ? { physicalLocation: { artifactLocation: { uri: sourceUri } } } : {}),
             ...(finding.affectedObjects.length ? {
-              logicalLocations: logicalLocations(finding.affectedObjects),
+              logicalLocations: logicalLocations(finding),
             } : {}),
           }],
         } : {}),
